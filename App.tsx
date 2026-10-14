@@ -93,10 +93,25 @@ const App: React.FC = () => {
       } else {
         setLoading(false);
       }
+      if (typeof window !== 'undefined' && (window.location.search.includes('code=') || window.location.hash.includes('code='))) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: any, session: any) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: any, session: any) => {
       if (session?.user) {
+        if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') {
+          // If the user arrived via confirmation link or recovery link
+          if (
+              typeof window !== 'undefined' &&
+              (window.location.hash.includes('type=signup') ||
+                  window.location.hash.includes('type=recovery') ||
+                  window.location.search.includes('code='))
+          ) {
+            toast.success("Email verified successfully! Welcome to VenueIQ.");
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
+        }
         setAppState(prev => ({ ...prev, user: { id: session.user.id, email: session.user.email, user_metadata: session.user.user_metadata } }));
       } else {
         setAppState(prev => ({ ...prev, user: null, profile: null, bookings: [], inventory: [], posSales: [] }));

@@ -1,10 +1,10 @@
 
-import React, { useState } from 'react';
-import { Zap, ArrowRight, User, Lock, ShieldCheck, AlertCircle, Info, Mail, Building2, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Zap, ArrowRight, User, Lock, ShieldCheck, AlertCircle, Info, Mail, Building2, CheckCircle2, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import logoImage from '../src/logo_comp.png'
 import { supabase } from '../lib/supabase';
 import { Sport } from '../types';
+import logoImage from '../src/logo_comp.png';
 
 interface LoginFormProps {
   onAuthSuccess: () => void;
@@ -16,11 +16,254 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
   const [error, setError] = useState<string | null>(null);
   const [loginType, setLoginType] = useState<'admin' | 'user'>('admin');
 
+  // Verification and Reset States
+  const [verificationStep, setVerificationStep] = useState<'form' | 'verify_signup' | 'forgot_password'>('form');
+  const [enteredOtp, setEnteredOtp] = useState('');
+  const [tempSignUpData, setTempSignUpData] = useState<any>(null);
+
+  // Forgot password states
+  const [forgotStep, setForgotStep] = useState<'request' | 'verify' | 'new_password'>('request');
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [enteredForgotOtp, setEnteredForgotOtp] = useState('');
+  const [newPasswordReset, setNewPasswordReset] = useState('');
+
   // Form states
   const [password, setPassword] = useState('');
   const [adminName, setAdminName] = useState('');
   const [venueName, setVenueName] = useState('');
   const [selectedSports, setSelectedSports] = useState<Sport[]>([]);
+
+  // Automatically remove legacy sandbox storage keys and clean authorization codes from the URL
+  useEffect(() => {
+    localStorage.removeItem('use_local_sandbox');
+    localStorage.removeItem('local_sandbox_email');
+    localStorage.removeItem('local_sandbox_venue_name');
+    localStorage.removeItem('local_sandbox_admin_name');
+
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      let changed = false;
+      if (url.searchParams.has('code')) {
+        url.searchParams.delete('code');
+        changed = true;
+      }
+      if (url.searchParams.has('error') || url.searchParams.has('error_description') || url.searchParams.has('error_code')) {
+        url.searchParams.delete('error');
+        url.searchParams.delete('error_description');
+        url.searchParams.delete('error_code');
+        changed = true;
+      }
+      if (url.hash && (url.hash.includes('access_token=') || url.hash.includes('type='))) {
+        changed = true;
+      }
+      if (changed) {
+        const cleanPath = url.pathname + (url.searchParams.toString() ? `?${url.searchParams.toString()}` : '');
+        window.history.replaceState({}, document.title, cleanPath);
+      }
+    }
+  }, []);
+
+  const handleSendResetLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotIdentifier.trim()) {
+      toast.error("Please enter your registered Email or Phone Number.");
+      return;
+    }
+    setLoading(true);
+
+    if (forgotIdentifier.includes('@')) {
+      try {
+        const { error } = await supabase.auth.resetPasswordForEmail(forgotIdentifier.trim().toLowerCase(), {
+          redirectTo: `${window.location.origin}${window.location.pathname}`,
+        });
+        if (error) {
+          toast.error(error.message || "Failed to dispatch password reset link.");
+        } else {
+          toast.success(`Password reset instructions dispatched to ${forgotIdentifier}!`);
+          setForgotStep('verify');
+        }
+      } catch (err: any) {
+        console.warn("Supabase reset password email warning:", err);
+        toast.error(err.message || "An error occurred while requesting password reset.");
+      }
+    } else {
+      toast.error("Please enter a valid email address to receive password reset instructions.");
+    }
+
+    setLoading(false);
+  };
+
+  const handleVerifyResetOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanOtp = enteredForgotOtp.trim();
+    if (!cleanOtp) {
+      toast.error("Please enter the authentication code received in your email.");
+      return;
+    }
+
+    setLoading(true);
+    if (forgotIdentifier.includes('@')) {
+      try {
+        const { data, error } = await supabase.auth.verifyOtp({
+          email: forgotIdentifier.trim().toLowerCase(),
+          token: cleanOtp,
+          type: 'recovery'
+        });
+        if (!error && data?.user) {
+          toast.success("Identity verified via email code! Please set your new password.");
+          setForgotStep('new_password');
+          return;
+        } else if (error) {
+          toast.error(error.message || "Invalid authentication code. Please check and try again.");
+          return;
+        }
+      } catch (err: any) {
+        console.warn("Recovery verifyOtp error:", err);
+        toast.error(err.message || "Invalid authentication code. Please check and try again.");
+        return;
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    toast.error("Invalid authentication code. Please check and try again.");
+  };
+
+  const handleConfirmNewPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPasswordReset.length < 6) {
+      toast.error("Password must be at least 6 characters.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const { error: updateErr } = await supabase.auth.updateUser({
+        password: newPasswordReset
+      });
+      if (updateErr) {
+        throw updateErr;
+      }
+
+      toast.success("Password reset successfully! You can now log in with your new password.");
+      setVerificationStep('form');
+      setForgotStep('request');
+      setForgotIdentifier('');
+      setEnteredForgotOtp('');
+      setNewPasswordReset('');
+      setPassword('');
+    } catch (err: any) {
+      toast.error(`Reset failed: ${err.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendSignupEmail = async () => {
+    if (!tempSignUpData?.loginEmail) return;
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: tempSignUpData.loginEmail,
+        options: {
+          emailRedirectTo: `${window.location.origin}${window.location.pathname}`
+        }
+      });
+      if (error) {
+        toast.error(`Resend failed: ${error.message}. (Note: Supabase limits default emails to ~3/hour).`);
+      } else {
+        toast.success(`Fresh confirmation email sent to ${tempSignUpData.loginEmail}!`);
+      }
+    } catch (err: any) {
+      toast.error(`Resend error: ${err.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifySignupOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    try {
+      const { loginEmail, password, venueName, selectedSports, safeAdminName } = tempSignUpData || {};
+      if (!loginEmail) {
+        throw new Error("Missing signup data. Please try signing up again.");
+      }
+
+      let verified = false;
+
+      // 1. Try verifying with Supabase verifyOtp signup token
+      try {
+        const { data, error } = await supabase.auth.verifyOtp({
+          email: loginEmail,
+          token: enteredOtp.trim(),
+          type: 'signup'
+        });
+        if (!error && data?.user) {
+          verified = true;
+        }
+      } catch (otpErr) {
+        console.warn("verifyOtp (signup) check:", otpErr);
+      }
+
+      // 2. Try verifying with Supabase verifyOtp email token
+      if (!verified) {
+        try {
+          const { data, error } = await supabase.auth.verifyOtp({
+            email: loginEmail,
+            token: enteredOtp.trim(),
+            type: 'email'
+          });
+          if (!error && data?.user) {
+            verified = true;
+          }
+        } catch (otpErr2) {
+          console.warn("verifyOtp (email) check:", otpErr2);
+        }
+      }
+
+      if (!verified) {
+        throw new Error("Invalid verification code. Please check the code sent to your email or click 'Resend Email Link'.");
+      }
+
+      // Also set profile role to superAdmin explicitly
+      try {
+        await supabase
+            .from('user_profiles')
+            .update({ role: 'superAdmin' })
+            .eq('email', loginEmail);
+      } catch (profileErr) {
+        console.warn("Non-blocking role setup warning:", profileErr);
+      }
+
+      // Automatically sign in if credentials are present
+      try {
+        const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+          email: loginEmail,
+          password
+        });
+        if (!signInErr && signInData?.session) {
+          toast.success("Email verified! Logged into your account successfully.");
+          onAuthSuccess();
+          return;
+        }
+      } catch (signInErr) {
+        console.warn("Auto sign-in note:", signInErr);
+      }
+
+      toast.success("Account activated successfully! You can now sign in.");
+      setVerificationStep('form');
+      setIsSignUp(false);
+      setTempSignUpData(null);
+      setEnteredOtp('');
+    } catch (err: any) {
+      toast.error(`Signup verification failed: ${err.message}`);
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const toggleSport = (sport: Sport) => {
     setSelectedSports(prev =>
@@ -60,24 +303,50 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
           throw new Error("Password is required for new venue signup.");
         }
 
-        const { data: authData, error: authError } = await supabase.auth.signUp({
-          email: loginEmail,
-          password,
-          options: {
-            data: {
-              venue_name: venueName,
-              available_sports: selectedSports,
-              admin_name: safeAdminName || loginEmail.split('@')[0],
-              admin_email: loginEmail
+        // Trigger real Supabase signUp to dispatch confirmation email if enabled
+        try {
+          const { data: signUpRes, error: signUpErr } = await supabase.auth.signUp({
+            email: loginEmail,
+            password,
+            options: {
+              emailRedirectTo: `${window.location.origin}${window.location.pathname}`,
+              data: {
+                venue_name: venueName,
+                available_sports: selectedSports,
+                admin_name: safeAdminName || loginEmail.split('@')[0],
+                admin_email: loginEmail,
+                role: 'superAdmin'
+              }
             }
+          });
+
+          if (signUpErr) {
+            if (signUpErr.message.toLowerCase().includes('already registered')) {
+              throw signUpErr;
+            }
+            console.warn("Supabase initial signup dispatch warning:", signUpErr.message);
+            toast.warning(`Email notification note: ${signUpErr.message}`);
+          } else {
+            console.log("Supabase signup initiated:", signUpRes);
           }
+        } catch (err: any) {
+          if (err.message?.toLowerCase().includes('already registered')) {
+            throw err;
+          }
+          console.warn("Supabase signup network attempt:", err);
+        }
+
+        setTempSignUpData({
+          loginEmail,
+          password,
+          venueName,
+          selectedSports,
+          safeAdminName
         });
 
-        if (authError) throw authError;
-        if (!authData.user) throw new Error("Sign up failed.");
-
-        toast.success("Account created successfully! You can now sign in.");
-        setIsSignUp(false);
+        setLoading(false);
+        setVerificationStep('verify_signup');
+        toast.success(`Verification email dispatched to ${loginEmail}! Check your inbox.`);
       } else {
         // PASSWORDLESS FOR STAFF ROLE - POST-LOGIN VERIFICATION FLOW
         const staffPresetPassword = `StaffBypass_2026_NoPassRequired!`;
@@ -202,12 +471,112 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
             throw new Error("Password is required for Admin profiles.");
           }
 
-          const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
-            email: loginEmail,
-            password,
-          });
+          let signInData: any = null;
+          let signInError: any = null;
 
-          if (signInError) throw signInError;
+          try {
+            const { data, error } = await supabase.auth.signInWithPassword({
+              email: loginEmail,
+              password,
+            });
+            signInData = data;
+            signInError = error;
+          } catch (err: any) {
+            signInError = err;
+          }
+
+          // Handle first-time admin registration/setup if they don't exist in auth.users yet but exist in user_profiles
+          if (signInError) {
+            // Check if the user is unconfirmed
+            if (signInError.message?.toLowerCase().includes('email not confirmed')) {
+              setTempSignUpData({
+                loginEmail,
+                password,
+                venueName: venueName || 'My Arena',
+                selectedSports: [],
+                safeAdminName: safeAdminName || loginEmail.split('@')[0]
+              });
+              setVerificationStep('verify_signup');
+              toast.error("Your email is not verified yet. Please enter your verification code or check your inbox.");
+              setLoading(false);
+              return;
+            }
+
+            console.log("Sign-in failed. Checking first-time administrator registration setup.");
+
+            let signUpData: any = null;
+            let signUpError: any = null;
+
+            try {
+              const { data, error } = await supabase.auth.signUp({
+                email: loginEmail,
+                password,
+                options: {
+                  data: {
+                    admin_name: safeAdminName || loginEmail.split('@')[0],
+                    venue_name: venueName || 'My Arena',
+                    admin_email: loginEmail
+                  }
+                }
+              });
+              signUpData = data;
+              signUpError = error;
+            } catch (err: any) {
+              signUpError = err;
+            }
+
+            if (signUpError) {
+              // Registration failed (maybe already registered with wrong password)
+              throw signInError;
+            }
+
+            if (signUpData?.user) {
+              const authUser = signUpData.user;
+
+              // Try to explicitly log in to retrieve valid session tokens
+              try {
+                const { data: retryData, error: retryError } = await supabase.auth.signInWithPassword({
+                  email: loginEmail,
+                  password,
+                });
+                if (!retryError && retryData?.user) {
+                  signInData = retryData;
+                } else {
+                  signInData = { user: authUser };
+                }
+              } catch (e) {
+                signInData = { user: authUser };
+              }
+
+              // Trigger get_venue_safe RPC beforehand to let SECURITY DEFINER trigger the profile check,
+              // which reconciles and copies/heals any pre-created user records with this new Auth ID.
+              try {
+                await supabase.rpc('get_venue_safe');
+              } catch (rpcErr) {
+                console.warn("get_venue_safe pre-reconciliation RPC warning for new admin:", rpcErr);
+              }
+
+              // Now that we are authenticated, we can query our own profile safely through RLS
+              const { data: profileRows, error: profileErr } = await supabase
+                  .from('user_profiles')
+                  .select('*')
+                  .in('email', [loginEmail, safeAdminName.trim().toLowerCase()]);
+
+              if (!profileErr && profileRows && profileRows.length > 0) {
+                const foundProfile = profileRows[0];
+                if (foundProfile.role === 'user') {
+                  // Pre-created profile was mapped as staff (user role). Staff users MUST log in via email-only passwordless flow!
+                  await supabase.auth.signOut();
+                  throw new Error("This profile is registered as Staff. Please select 'Sign in as User' to login without a password.");
+                }
+                toast.success("Administrator security password registered successfully on first login!");
+              } else {
+                toast.success("New venue administrator account registered successfully!");
+              }
+            } else {
+              throw signInError;
+            }
+          }
 
           const authUser = signInData?.user;
           if (!authUser) {
@@ -257,6 +626,201 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
       setLoading(false);
     }
   };
+
+  if (verificationStep === 'verify_signup') {
+    return (
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-12">
+          <div className="max-w-md w-full animate-in fade-in zoom-in-95 duration-500">
+            <div className="text-center mb-8">
+              <div className="inline-flex items-center justify-center w-14 h-14 bg-indigo-50 border border-indigo-100 rounded-2xl mb-4 text-indigo-600">
+                <Mail className="w-7 h-7" />
+              </div>
+              <h1 className="text-3xl font-black text-slate-900 tracking-tight">Verify Your Email</h1>
+              <p className="text-slate-500 text-sm font-medium mt-2">
+                A verification link and authentication code were dispatched to:
+              </p>
+              <p className="font-bold text-slate-800 text-base mt-1 bg-slate-100/80 inline-block px-3 py-1 rounded-lg border border-slate-200">
+                {tempSignUpData?.loginEmail}
+              </p>
+            </div>
+
+            <div className="bg-white p-7 rounded-3xl shadow-xl border border-slate-200 space-y-6">
+              <form onSubmit={handleVerifySignupOtp} className="space-y-5">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Verification Code</label>
+                    <span className="text-[11px] font-semibold text-slate-400">From confirmation email</span>
+                  </div>
+                  <input
+                      required
+                      type="text"
+                      maxLength={10}
+                      value={enteredOtp}
+                      onChange={(e) => setEnteredOtp(e.target.value.replace(/\D/g, ''))}
+                      className="w-full px-4 py-3.5 text-center text-2xl font-black tracking-widest bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all font-mono"
+                      placeholder="00000000"
+                  />
+                </div>
+
+                <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-indigo-700 transition-all shadow-xl shadow-indigo-100 disabled:opacity-70"
+                >
+                  {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Confirm & Activate Account'}
+                </button>
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <button
+                      type="button"
+                      disabled={loading}
+                      onClick={handleResendSignupEmail}
+                      className="text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors disabled:opacity-50"
+                  >
+                    Resend Email Link
+                  </button>
+                  <button
+                      type="button"
+                      onClick={() => {
+                        setVerificationStep('form');
+                        setTempSignUpData(null);
+                      }}
+                      className="text-xs font-bold text-slate-500 hover:text-slate-700 transition-colors"
+                  >
+                    Back to Sign Up
+                  </button>
+                </div>
+              </form>
+
+              {/* Email Troubleshooting Card */}
+              <div className="p-4 bg-amber-50/70 border border-amber-200/80 rounded-2xl space-y-2 text-xs text-amber-900">
+                <div className="font-bold flex items-center gap-1.5 text-amber-950">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  Didn't receive the email?
+                </div>
+                <ul className="list-disc list-inside space-y-1 text-amber-800 leading-relaxed pl-1 text-[11px]">
+                  <li>Check your <strong>Spam / Junk</strong> or <strong>Promotions</strong> folder.</li>
+                  <li>Supabase free tier rate-limits default emails to <strong>3-4 per hour</strong>.</li>
+                  <li>You can also click the <strong>confirmation link</strong> directly in your email.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+    );
+  }
+
+  if (verificationStep === 'forgot_password') {
+    return (
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-12">
+          <div className="max-w-md w-full animate-in fade-in zoom-in-95 duration-500">
+            <div className="text-center mb-10">
+              <h1 className="text-4xl font-black text-slate-900 tracking-tight">Reset Password</h1>
+              <p className="text-slate-500 font-medium mt-2">
+                Recover access to your administrator account instantly.
+              </p>
+            </div>
+
+            <div className="bg-white p-8 rounded-3xl shadow-xl border border-slate-200">
+              {forgotStep === 'request' && (
+                  <form onSubmit={handleSendResetLink} className="space-y-6">
+                    <div className="space-y-2">
+                      <label className="text-sm font-bold text-slate-700 uppercase tracking-wider ml-1">Email or Phone Number</label>
+                      <input
+                          required
+                          type="text"
+                          value={forgotIdentifier}
+                          onChange={(e) => setForgotIdentifier(e.target.value)}
+                          className="w-full px-4 py-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all font-medium"
+                          placeholder="Enter email or +1234567890"
+                      />
+                    </div>
+
+                    <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-indigo-700 transition-all shadow-xl shadow-indigo-100 disabled:opacity-70"
+                    >
+                      {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Send Verification Code'}
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setVerificationStep('form')}
+                        className="w-full text-center text-xs font-bold text-slate-500 hover:text-slate-700 transition-colors"
+                    >
+                      Back to Sign In
+                    </button>
+                  </form>
+              )}
+
+              {forgotStep === 'verify' && (
+                  <form onSubmit={handleVerifyResetOtp} className="space-y-6">
+                    <p className="text-xs text-slate-500 text-center leading-relaxed mb-4">
+                      We have sent an authentication code to <span className="font-bold text-slate-700">{forgotIdentifier}</span>. Please enter it below.
+                    </p>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <label className="text-sm font-bold text-slate-700 uppercase tracking-wider ml-1">Authentication Code</label>
+                        <span className="text-xs font-medium text-slate-400">From reset email</span>
+                      </div>
+                      <input
+                          required
+                          type="text"
+                          maxLength={10}
+                          value={enteredForgotOtp}
+                          onChange={(e) => setEnteredForgotOtp(e.target.value.replace(/\D/g, ''))}
+                          className="w-full px-4 py-4 text-center text-2xl font-black tracking-widest bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all font-mono"
+                          placeholder="00000000"
+                      />
+                    </div>
+
+                    <button
+                        type="submit"
+                        className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-indigo-700 transition-all shadow-xl shadow-indigo-100"
+                    >
+                      Verify Code
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setForgotStep('request')}
+                        className="w-full text-center text-xs font-bold text-slate-500 hover:text-slate-700 transition-colors"
+                    >
+                      Resend Code
+                    </button>
+                  </form>
+              )}
+
+              {forgotStep === 'new_password' && (
+                  <form onSubmit={handleConfirmNewPassword} className="space-y-6">
+                    <div className="space-y-2">
+                      <label className="text-sm font-bold text-slate-700 uppercase tracking-wider ml-1">Set New Password</label>
+                      <input
+                          required
+                          type="password"
+                          value={newPasswordReset}
+                          onChange={(e) => setNewPasswordReset(e.target.value)}
+                          className="w-full px-4 py-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all font-medium"
+                          placeholder="••••••••"
+                      />
+                    </div>
+
+                    <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-indigo-700 transition-all shadow-xl shadow-indigo-100 disabled:opacity-70"
+                    >
+                      {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Update & Save Password'}
+                    </button>
+                  </form>
+              )}
+            </div>
+          </div>
+        </div>
+    );
+  }
 
   return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-12">
@@ -456,7 +1020,18 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
 
               {(isSignUp || loginType === 'admin') && (
                   <div className="space-y-2">
-                    <label className="text-sm font-bold text-slate-700 uppercase tracking-wider ml-1">Password</label>
+                    <div className="flex justify-between items-center ml-1">
+                      <label className="text-sm font-bold text-slate-700 uppercase tracking-wider">Password</label>
+                      {!isSignUp && loginType === 'admin' && (
+                          <button
+                              type="button"
+                              onClick={() => setVerificationStep('forgot_password')}
+                              className="text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors"
+                          >
+                            Forgot Password?
+                          </button>
+                      )}
+                    </div>
                     <div className="relative group">
                       <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 group-focus-within:text-indigo-500 transition-colors" />
                       <input
