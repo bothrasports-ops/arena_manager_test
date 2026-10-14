@@ -87,8 +87,33 @@ const App: React.FC = () => {
       return;
     }
 
+    // Check if the user arrived via a link with an error (e.g. expired confirmation link)
+    if (typeof window !== 'undefined') {
+      const hash = window.location.hash;
+      const search = window.location.search;
+      if (hash.includes('error=') || search.includes('error=')) {
+        try {
+          const raw = search.includes('error=') ? search.slice(1) : hash.slice(1);
+          const params = new URLSearchParams(raw);
+          const desc = params.get('error_description') || 'Email confirmation link is invalid or has expired.';
+          toast.error(decodeURIComponent(desc.replace(/\+/g, ' ')));
+          window.history.replaceState({}, document.title, window.location.pathname);
+        } catch (e) {
+          console.warn("URL error parse error:", e);
+        }
+      }
+    }
+
     supabase.auth.getSession().then(({ data: { session } }: any) => {
       if (session?.user) {
+        if (
+            typeof window !== 'undefined' &&
+            (window.location.hash.includes('type=signup') ||
+                window.location.hash.includes('access_token=') ||
+                window.location.search.includes('code='))
+        ) {
+          toast.success("Email verified successfully! Welcome to VenueIQ.");
+        }
         setAppState(prev => ({ ...prev, user: { id: session.user.id, email: session.user.email, user_metadata: session.user.user_metadata } }));
       } else {
         setLoading(false);
@@ -106,6 +131,7 @@ const App: React.FC = () => {
               typeof window !== 'undefined' &&
               (window.location.hash.includes('type=signup') ||
                   window.location.hash.includes('type=recovery') ||
+                  window.location.hash.includes('access_token=') ||
                   window.location.search.includes('code='))
           ) {
             toast.success("Email verified successfully! Welcome to VenueIQ.");

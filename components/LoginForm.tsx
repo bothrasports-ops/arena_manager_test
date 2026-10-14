@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect } from 'react';
-import { Zap, ArrowRight, User, Lock, ShieldCheck, AlertCircle, Info, Mail, Building2, CheckCircle2, Loader2 } from 'lucide-react';
+import { Zap, ArrowRight, User, Lock, ShieldCheck, AlertCircle, Info, Mail, Building2, CheckCircle2, Loader2, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '../lib/supabase';
 import { Sport } from '../types';
@@ -17,9 +17,9 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
   const [loginType, setLoginType] = useState<'admin' | 'user'>('admin');
 
   // Verification and Reset States
-  const [verificationStep, setVerificationStep] = useState<'form' | 'verify_signup' | 'forgot_password'>('form');
-  const [enteredOtp, setEnteredOtp] = useState('');
+  const [verificationStep, setVerificationStep] = useState<'form' | 'email_confirmation_sent' | 'forgot_password'>('form');
   const [tempSignUpData, setTempSignUpData] = useState<any>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   // Forgot password states
   const [forgotStep, setForgotStep] = useState<'request' | 'verify' | 'new_password'>('request');
@@ -33,35 +33,22 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
   const [venueName, setVenueName] = useState('');
   const [selectedSports, setSelectedSports] = useState<Sport[]>([]);
 
-  // Automatically remove legacy sandbox storage keys and clean authorization codes from the URL
+  // Automatically remove legacy sandbox storage keys
   useEffect(() => {
     localStorage.removeItem('use_local_sandbox');
     localStorage.removeItem('local_sandbox_email');
     localStorage.removeItem('local_sandbox_venue_name');
     localStorage.removeItem('local_sandbox_admin_name');
-
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      let changed = false;
-      if (url.searchParams.has('code')) {
-        url.searchParams.delete('code');
-        changed = true;
-      }
-      if (url.searchParams.has('error') || url.searchParams.has('error_description') || url.searchParams.has('error_code')) {
-        url.searchParams.delete('error');
-        url.searchParams.delete('error_description');
-        url.searchParams.delete('error_code');
-        changed = true;
-      }
-      if (url.hash && (url.hash.includes('access_token=') || url.hash.includes('type='))) {
-        changed = true;
-      }
-      if (changed) {
-        const cleanPath = url.pathname + (url.searchParams.toString() ? `?${url.searchParams.toString()}` : '');
-        window.history.replaceState({}, document.title, cleanPath);
-      }
-    }
   }, []);
+
+  // Cooldown countdown for resend confirmation email
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown(prev => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   const handleSendResetLink = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -160,6 +147,10 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
 
   const handleResendSignupEmail = async () => {
     if (!tempSignUpData?.loginEmail) return;
+    if (resendCooldown > 0) {
+      toast.info(`Please wait ${resendCooldown} seconds before requesting another email.`);
+      return;
+    }
     setLoading(true);
     try {
       const { error } = await supabase.auth.resend({
@@ -170,9 +161,10 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
         }
       });
       if (error) {
-        toast.error(`Resend failed: ${error.message}. (Note: Supabase limits default emails to ~3/hour).`);
+        toast.error(`Resend failed: ${error.message}. (Note: Supabase limits default emails to ~3-4/hour).`);
       } else {
         toast.success(`Fresh confirmation email sent to ${tempSignUpData.loginEmail}!`);
+        setResendCooldown(60);
       }
     } catch (err: any) {
       toast.error(`Resend error: ${err.message}`);
@@ -181,85 +173,40 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
     }
   };
 
-  const handleVerifySignupOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setError(null);
-    try {
-      const { loginEmail, password, venueName, selectedSports, safeAdminName } = tempSignUpData || {};
-      if (!loginEmail) {
-        throw new Error("Missing signup data. Please try signing up again.");
-      }
-
-      let verified = false;
-
-      // 1. Try verifying with Supabase verifyOtp signup token
-      try {
-        const { data, error } = await supabase.auth.verifyOtp({
-          email: loginEmail,
-          token: enteredOtp.trim(),
-          type: 'signup'
-        });
-        if (!error && data?.user) {
-          verified = true;
-        }
-      } catch (otpErr) {
-        console.warn("verifyOtp (signup) check:", otpErr);
-      }
-
-      // 2. Try verifying with Supabase verifyOtp email token
-      if (!verified) {
-        try {
-          const { data, error } = await supabase.auth.verifyOtp({
-            email: loginEmail,
-            token: enteredOtp.trim(),
-            type: 'email'
-          });
-          if (!error && data?.user) {
-            verified = true;
-          }
-        } catch (otpErr2) {
-          console.warn("verifyOtp (email) check:", otpErr2);
-        }
-      }
-
-      if (!verified) {
-        throw new Error("Invalid verification code. Please check the code sent to your email or click 'Resend Email Link'.");
-      }
-
-      // Also set profile role to superAdmin explicitly
-      try {
-        await supabase
-            .from('user_profiles')
-            .update({ role: 'superAdmin' })
-            .eq('email', loginEmail);
-      } catch (profileErr) {
-        console.warn("Non-blocking role setup warning:", profileErr);
-      }
-
-      // Automatically sign in if credentials are present
-      try {
-        const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
-          email: loginEmail,
-          password
-        });
-        if (!signInErr && signInData?.session) {
-          toast.success("Email verified! Logged into your account successfully.");
-          onAuthSuccess();
-          return;
-        }
-      } catch (signInErr) {
-        console.warn("Auto sign-in note:", signInErr);
-      }
-
-      toast.success("Account activated successfully! You can now sign in.");
+  const handleTrySignInNow = async () => {
+    if (!tempSignUpData?.loginEmail || !tempSignUpData?.password) {
       setVerificationStep('form');
       setIsSignUp(false);
-      setTempSignUpData(null);
-      setEnteredOtp('');
+      return;
+    }
+    setLoading(true);
+    try {
+      // First check if Supabase session is already established
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (sessionData?.session) {
+        toast.success("Email verified! Welcome to VenueIQ.");
+        onAuthSuccess();
+        return;
+      }
+
+      // Try signing in with their password
+      const { data, error: signInErr } = await supabase.auth.signInWithPassword({
+        email: tempSignUpData.loginEmail,
+        password: tempSignUpData.password
+      });
+
+      if (signInErr) {
+        if (signInErr.message?.toLowerCase().includes('email not confirmed')) {
+          toast.error("Email not confirmed yet. Please open your inbox and click the 'Click here to confirm' link!");
+        } else {
+          toast.error(signInErr.message);
+        }
+      } else if (data?.session) {
+        toast.success("Email verified! Logged into your account successfully.");
+        onAuthSuccess();
+      }
     } catch (err: any) {
-      toast.error(`Signup verification failed: ${err.message}`);
-      setError(err.message);
+      toast.error(err.message || "Failed to verify session status.");
     } finally {
       setLoading(false);
     }
@@ -326,8 +273,11 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
             }
             console.warn("Supabase initial signup dispatch warning:", signUpErr.message);
             toast.warning(`Email notification note: ${signUpErr.message}`);
-          } else {
-            console.log("Supabase signup initiated:", signUpRes);
+            if (signUpRes?.session) {
+              toast.success("Account created successfully! Welcome to VenueIQ.");
+              onAuthSuccess();
+              return;
+            }
           }
         } catch (err: any) {
           if (err.message?.toLowerCase().includes('already registered')) {
@@ -344,9 +294,10 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
           safeAdminName
         });
 
+        setResendCooldown(60);
         setLoading(false);
-        setVerificationStep('verify_signup');
-        toast.success(`Verification email dispatched to ${loginEmail}! Check your inbox.`);
+        setVerificationStep('email_confirmation_sent');
+        toast.success(`Confirmation link sent to ${loginEmail}! Please check your email.`);
       } else {
         // PASSWORDLESS FOR STAFF ROLE - POST-LOGIN VERIFICATION FLOW
         const staffPresetPassword = `StaffBypass_2026_NoPassRequired!`;
@@ -496,8 +447,8 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
                 selectedSports: [],
                 safeAdminName: safeAdminName || loginEmail.split('@')[0]
               });
-              setVerificationStep('verify_signup');
-              toast.error("Your email is not verified yet. Please enter your verification code or check your inbox.");
+              setVerificationStep('email_confirmation_sent');
+              toast.error("Your email is not verified yet. Please check your inbox and click the confirmation link.");
               setLoading(false);
               return;
             }
@@ -627,70 +578,81 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
     }
   };
 
-  if (verificationStep === 'verify_signup') {
+  if (verificationStep === 'email_confirmation_sent') {
     return (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-12">
           <div className="max-w-md w-full animate-in fade-in zoom-in-95 duration-500">
             <div className="text-center mb-8">
-              <div className="inline-flex items-center justify-center w-14 h-14 bg-indigo-50 border border-indigo-100 rounded-2xl mb-4 text-indigo-600">
-                <Mail className="w-7 h-7" />
+              <div className="relative inline-flex items-center justify-center w-20 h-20 bg-indigo-50 border-2 border-indigo-200 rounded-3xl mb-4 text-indigo-600 shadow-md">
+                <Mail className="w-10 h-10 animate-bounce duration-1000" />
+                <span className="absolute -top-1 -right-1 flex h-4 w-4">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-4 w-4 bg-emerald-500"></span>
+              </span>
               </div>
-              <h1 className="text-3xl font-black text-slate-900 tracking-tight">Verify Your Email</h1>
+              <h1 className="text-3xl font-black text-slate-900 tracking-tight">Confirm Your Email</h1>
               <p className="text-slate-500 text-sm font-medium mt-2">
-                A verification link and authentication code were dispatched to:
+                We sent a verification link to:
               </p>
-              <p className="font-bold text-slate-800 text-base mt-1 bg-slate-100/80 inline-block px-3 py-1 rounded-lg border border-slate-200">
+              <p className="font-bold text-slate-800 text-base mt-2 bg-slate-100/90 inline-block px-4 py-1.5 rounded-xl border border-slate-200 font-mono">
                 {tempSignUpData?.loginEmail}
               </p>
             </div>
 
             <div className="bg-white p-7 rounded-3xl shadow-xl border border-slate-200 space-y-6">
-              <form onSubmit={handleVerifySignupOtp} className="space-y-5">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Verification Code</label>
-                    <span className="text-[11px] font-semibold text-slate-400">From confirmation email</span>
-                  </div>
-                  <input
-                      required
-                      type="text"
-                      maxLength={10}
-                      value={enteredOtp}
-                      onChange={(e) => setEnteredOtp(e.target.value.replace(/\D/g, ''))}
-                      className="w-full px-4 py-3.5 text-center text-2xl font-black tracking-widest bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all font-mono"
-                      placeholder="00000000"
-                  />
+              <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center gap-2 font-bold text-indigo-950 text-sm">
+                  <CheckCircle2 className="w-5 h-5 text-indigo-600 shrink-0" />
+                  Next Steps:
                 </div>
+                <ol className="list-decimal list-inside text-xs text-indigo-900/90 space-y-2 pl-1 leading-relaxed font-medium">
+                  <li>Open the confirmation email in your inbox.</li>
+                  <li>Click the <strong>"Confirm your mail"</strong> or <strong>"Click here to confirm"</strong> link.</li>
+                  <li>You'll be automatically redirected right back into VenueIQ with your verification complete!</li>
+                </ol>
+              </div>
 
+              <div className="flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 bg-slate-50 py-2.5 px-4 rounded-xl border border-slate-200">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span>Awaiting email confirmation link click...</span>
+              </div>
+
+              <div className="space-y-3 pt-1">
                 <button
-                    type="submit"
+                    type="button"
                     disabled={loading}
+                    onClick={handleTrySignInNow}
                     className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-indigo-700 transition-all shadow-xl shadow-indigo-100 disabled:opacity-70"
                 >
-                  {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Confirm & Activate Account'}
+                  {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : "I've Clicked the Link, Continue to App"}
                 </button>
 
-                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                  <button
-                      type="button"
-                      disabled={loading}
-                      onClick={handleResendSignupEmail}
-                      className="text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors disabled:opacity-50"
-                  >
-                    Resend Email Link
-                  </button>
-                  <button
-                      type="button"
-                      onClick={() => {
-                        setVerificationStep('form');
-                        setTempSignUpData(null);
-                      }}
-                      className="text-xs font-bold text-slate-500 hover:text-slate-700 transition-colors"
-                  >
-                    Back to Sign Up
-                  </button>
-                </div>
-              </form>
+                <button
+                    type="button"
+                    disabled={loading || resendCooldown > 0}
+                    onClick={handleResendSignupEmail}
+                    className="w-full py-3.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl font-bold flex items-center justify-center gap-2 transition-all disabled:opacity-50 text-sm"
+                >
+                  <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+                  {resendCooldown > 0
+                      ? `Resend Email in ${resendCooldown}s`
+                      : 'Resend Confirmation Email'}
+                </button>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 text-center">
+                <button
+                    type="button"
+                    onClick={() => {
+                      setVerificationStep('form');
+                      setIsSignUp(false);
+                      setTempSignUpData(null);
+                    }}
+                    className="text-xs font-bold text-slate-500 hover:text-slate-800 transition-colors"
+                >
+                  Back to Sign In
+                </button>
+              </div>
 
               {/* Email Troubleshooting Card */}
               <div className="p-4 bg-amber-50/70 border border-amber-200/80 rounded-2xl space-y-2 text-xs text-amber-900">
@@ -700,8 +662,8 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
                 </div>
                 <ul className="list-disc list-inside space-y-1 text-amber-800 leading-relaxed pl-1 text-[11px]">
                   <li>Check your <strong>Spam / Junk</strong> or <strong>Promotions</strong> folder.</li>
-                  <li>Supabase free tier rate-limits default emails to <strong>3-4 per hour</strong>.</li>
-                  <li>You can also click the <strong>confirmation link</strong> directly in your email.</li>
+                  <li>Make sure <strong>{tempSignUpData?.loginEmail}</strong> was entered correctly.</li>
+                  <li>Supabase free tier rate-limits default emails to ~3-4 per hour.</li>
                 </ul>
               </div>
             </div>
