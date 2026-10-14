@@ -71,6 +71,48 @@ export const formatMonthLabel = (monthStr: string) => {
     return date.toLocaleDateString('default', { month: 'long', year: 'numeric' });
 };
 
+// Short label for charts/tables, e.g. "Jan 25".
+export const formatShortMonthLabel = (monthStr: string) => {
+    const [year, month] = monthStr.split('-');
+    const date = new Date(Number(year), Number(month) - 1, 1);
+    return date.toLocaleDateString('default', { month: 'short', year: '2-digit' });
+};
+
+// Inclusive list of "YYYY-MM" months between two months, ascending.
+// Accepts the bounds in any order.
+export const getMonthsInRange = (startMonth: string, endMonth: string): string[] => {
+    const [sy, sm] = startMonth.split('-').map(Number);
+    const [ey, em] = endMonth.split('-').map(Number);
+    if (!sy || !sm || !ey || !em) return [];
+
+    let start = new Date(sy, sm - 1, 1);
+    let end = new Date(ey, em - 1, 1);
+    if (start.getTime() > end.getTime()) {
+        [start, end] = [end, start];
+    }
+
+    const months: string[] = [];
+    const cursor = new Date(start);
+    while (cursor.getTime() <= end.getTime()) {
+        const yyyy = cursor.getFullYear();
+        const mm = String(cursor.getMonth() + 1).padStart(2, '0');
+        months.push(`${yyyy}-${mm}`);
+        cursor.setMonth(cursor.getMonth() + 1);
+    }
+    return months;
+};
+
+// Trailing N months ending at (and including) the given month, ascending.
+export const getTrailingMonths = (endMonth: string, count: number): string[] => {
+    const [ey, em] = endMonth.split('-').map(Number);
+    if (!ey || !em) return [];
+    const end = new Date(ey, em - 1, 1);
+    const start = new Date(ey, em - 1 - (count - 1), 1);
+    const startStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}`;
+    const endStr = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}`;
+    return getMonthsInRange(startStr, endStr);
+};
+
 export const calculateMonthStats = (
     monthStr: string,
     bookings: Booking[],
@@ -150,6 +192,12 @@ export const calculateMonthStats = (
 
     // Process Members table revenue
     filteredMembers.forEach(member => {
+        // Prefer the actual amount paid when it was recorded (Feature 1);
+        // otherwise fall back to plan lookup / hardcoded guesses.
+        if (member.amountPaid != null && !isNaN(Number(member.amountPaid))) {
+            totalMembershipRevenue += Number(member.amountPaid);
+            return;
+        }
         const planName = member.plan || 'Monthly';
         const matchedPlan = membershipPlans?.find(p =>
             p.sport === member.sport &&

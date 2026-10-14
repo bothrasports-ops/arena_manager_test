@@ -16,11 +16,13 @@ import {
     Zap,
     Filter,
     IdCard,
-    Trash2
+    Trash2,
+    RefreshCw
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Member, MembershipPlan, MembershipSchedule, Sport, MembershipPlanDefinition } from '../types';
 import { supabase } from '../lib/supabase';
+import RenewModal from './RenewModal';
 
 interface MembershipManagerProps {
     members: Member[];
@@ -98,6 +100,7 @@ const MembershipManager: React.FC<MembershipManagerProps> = ({ members, plans, o
     );
 
     const [selectedMember, setSelectedMember] = useState<Member | null>(null);
+    const [renewingMember, setRenewingMember] = useState<Member | null>(null);
 
     const filteredMembers = useMemo(() => {
         const today = new Date();
@@ -147,6 +150,7 @@ const MembershipManager: React.FC<MembershipManagerProps> = ({ members, plans, o
                     start_date: startDate,
                     end_date: endDate,
                     hours_per_day: scheduleObj,
+                    amount_paid: amount === '' ? null : Number(amount),
                     status: 'active'
                 });
 
@@ -180,6 +184,18 @@ const MembershipManager: React.FC<MembershipManagerProps> = ({ members, plans, o
 
     return (
         <div className="space-y-6">
+            {/* Renew Modal */}
+            {renewingMember && (
+                <RenewModal
+                    entityType="member"
+                    member={renewingMember}
+                    plans={plans}
+                    venueId={venueId}
+                    onClose={() => setRenewingMember(null)}
+                    onUpdate={onUpdate}
+                />
+            )}
+
             {/* Detail Modal */}
             {selectedMember && (
                 <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -558,13 +574,24 @@ const MembershipManager: React.FC<MembershipManagerProps> = ({ members, plans, o
                                         </div>
                                     </div>
 
-                                    <div className="mt-6 pt-6 border-t border-slate-50">
+                                    <div className="mt-6 pt-6 border-t border-slate-50 flex gap-2">
                                         <button
                                             onClick={() => setSelectedMember(member)}
-                                            className="w-full py-3 bg-slate-50 text-slate-400 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-50 hover:text-indigo-600 transition-all flex items-center justify-center gap-2"
+                                            className="flex-1 py-3 bg-slate-50 text-slate-400 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-50 hover:text-indigo-600 transition-all flex items-center justify-center gap-2"
                                         >
-                                            View Member Details
+                                            Details
                                             <Clock className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                            onClick={() => setRenewingMember(member)}
+                                            className={`flex-1 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2 ${
+                                                statusText === 'ACTIVE'
+                                                    ? 'bg-slate-50 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600'
+                                                    : 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-lg shadow-indigo-100'
+                                            }`}
+                                        >
+                                            Renew
+                                            <RefreshCw className="w-3.5 h-3.5" />
                                         </button>
                                     </div>
                                 </div>
@@ -573,6 +600,17 @@ const MembershipManager: React.FC<MembershipManagerProps> = ({ members, plans, o
                     })
                 )}
             </div>
+
+            {renewingMember && (
+                <RenewModal
+                    entityType="member"
+                    member={renewingMember}
+                    plans={plans}
+                    venueId={venueId}
+                    onClose={() => setRenewingMember(null)}
+                    onUpdate={onUpdate}
+                />
+            )}
         </div>
     );
 };

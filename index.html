@@ -10,11 +10,28 @@
     <meta name="apple-mobile-web-app-title" content="VenueIQ">
     <!-- Tab Icon / Favicon using custom VQ logo -->
     <link rel="icon" type="image/png" href="/logo_comp.png">
-    <link rel="icon" type="image/png" sizes="144x144" href="/logo_comp.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="/logo_comp.png">
     <link rel="icon" type="image/png" sizes="512x512" href="/logo_comp.png">
-    <link rel="apple-touch-icon" href="/logo_comp.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/logo_comp.png">
     <link rel="manifest" href="/manifest.json">
     <title>VenueIQ Booking Manager</title>
+    <!-- Self-healing unregister script for any previous service worker cache -->
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function(registrations) {
+                for (var i = 0; i < registrations.length; i++) {
+                    registrations[i].unregister();
+                }
+                if ('caches' in window) {
+                    caches.keys().then(function(keys) {
+                        keys.forEach(function(key) {
+                            caches.delete(key);
+                        });
+                    });
+                }
+            });
+        }
+    </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -32,19 +49,6 @@
             animation: spin-slow 3s linear infinite;
         }
     </style>
-    <script type="importmap">
-        {
-          "imports": {
-            "lucide-react": "https://esm.sh/lucide-react@^0.563.0",
-            "react/": "https://esm.sh/react@^19.2.4/",
-            "react": "https://esm.sh/react@^19.2.4",
-            "react-dom/": "https://esm.sh/react-dom@^19.2.4/",
-            "@supabase/supabase-js": "https://esm.sh/@supabase/supabase-js@2",
-            "vite": "https://esm.sh/vite@^7.3.1",
-            "@vitejs/plugin-react": "https://esm.sh/@vitejs/plugin-react@^5.1.4"
-          }
-        }
-    </script>
 </head>
 <body>
 <div id="root"></div>

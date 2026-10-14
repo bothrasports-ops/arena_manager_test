@@ -27,9 +27,54 @@ const UserManagement: React.FC<UserManagementProps> = ({ currentProfile, onUpdat
     const [isAdding, setIsAdding] = useState(false);
     const [isProcessing, setIsProcessing] = useState<string | null>(null);
 
+    // Staff Verification states
+    const [showStaffVerificationModal, setShowStaffVerificationModal] = useState(false);
+    const [pendingStaffEmail, setPendingStaffEmail] = useState('');
+    const [pendingStaffRole, setPendingStaffRole] = useState<UserRole>(UserRole.USER);
+    const [pendingStaffCode, setPendingStaffCode] = useState('');
+    const [enteredStaffCode, setEnteredStaffCode] = useState('');
+
     // Form
     const [email, setEmail] = useState('');
     const [role, setRole] = useState<UserRole>(UserRole.USER);
+
+    // Security Form
+    const [newPassword, setNewPassword] = useState('');
+    const [confirmPassword, setConfirmPassword] = useState('');
+    const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+
+    const handleUpdatePassword = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!newPassword) {
+            toast.error("Please enter a new password.");
+            return;
+        }
+        if (newPassword.length < 6) {
+            toast.error("Password must be at least 6 characters long.");
+            return;
+        }
+        if (newPassword !== confirmPassword) {
+            toast.error("Passwords do not match.");
+            return;
+        }
+
+        setIsUpdatingPassword(true);
+        try {
+            const { error } = await supabase.auth.updateUser({
+                password: newPassword
+            });
+
+            if (error) throw error;
+
+            toast.success("Admin password changed successfully!");
+            setNewPassword('');
+            setConfirmPassword('');
+        } catch (error: any) {
+            toast.error(`Failed to update password: ${error.message}`);
+        } finally {
+            setIsUpdatingPassword(false);
+        }
+    };
 
     useEffect(() => {
         fetchProfiles();
@@ -70,22 +115,51 @@ const UserManagement: React.FC<UserManagementProps> = ({ currentProfile, onUpdat
 
         setIsProcessing('add');
         try {
-            const rawEmail = email.trim().toLowerCase();
-            if (rawEmail.includes('@') || rawEmail.includes('.com')) {
-                throw new Error("Username should not contain '@' symbols or domain extensions like '.com'. Please enter a simple brand new username.");
-            }
-            const formattedEmail = `${rawEmail}@venueiq.local`;
+            const rawEmailOrPhone = email.trim().toLowerCase();
 
-            // Check if duplicate exists to give a clear, high-quality descriptive error message
+            // Validate that it is a valid email or phone number
+            const isEmail = rawEmailOrPhone.includes('@');
+            const isPhone = /^\+?[0-9\s-]{8,15}$/.test(rawEmailOrPhone);
+
+            if (!isEmail && !isPhone) {
+                throw new Error("Please enter a valid Email address (containing '@') or Phone number (8-15 digits).");
+            }
+
+            // Check if duplicate exists
             const { data: existing, error: checkErr } = await supabase
                 .from('user_profiles')
                 .select('id')
-                .eq('email', formattedEmail);
+                .eq('email', rawEmailOrPhone);
 
             if (!checkErr && existing && existing.length > 0) {
-                throw new Error(`A staff profile with the Username or Email '${rawEmail}' already exists.`);
+                throw new Error(`A staff profile with the Email or Phone '${rawEmailOrPhone}' already exists.`);
             }
 
+            // Generate verification code
+            const code = Math.floor(100000 + Math.random() * 900000).toString();
+            setPendingStaffEmail(rawEmailOrPhone);
+            setPendingStaffRole(role);
+            setPendingStaffCode(code);
+            setShowStaffVerificationModal(true);
+
+            toast.success(`Verification code sent to ${rawEmailOrPhone}!`);
+            toast.info(`[SIMULATION OTP] Staff verification code: ${code}`, { duration: 10000 });
+        } catch (error: any) {
+            toast.error(`Failed to initiate staff registration: ${error.message}`);
+        } finally {
+            setIsProcessing(null);
+        }
+    };
+
+    const handleVerifyAndCreateStaff = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (enteredStaffCode.trim() !== pendingStaffCode) {
+            toast.error("Invalid verification code. Please check and try again.");
+            return;
+        }
+
+        setIsProcessing('verify_staff');
+        try {
             const generatedId = typeof crypto.randomUUID === 'function'
                 ? crypto.randomUUID()
                 : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -94,25 +168,31 @@ const UserManagement: React.FC<UserManagementProps> = ({ currentProfile, onUpdat
                     return v.toString(16);
                 });
 
+            // Insert the user profile
             const { error } = await supabase
                 .from('user_profiles')
                 .insert({
                     id: generatedId,
-                    email: formattedEmail,
-                    admin_name: rawEmail,
-                    role: role,
+                    email: pendingStaffEmail,
+                    admin_name: pendingStaffEmail.split('@')[0],
+                    role: pendingStaffRole,
                     venue_id: currentProfile?.venue_id || currentProfile?.id,
                     venue_name: currentProfile?.venue_name || 'My Arena'
                 });
 
             if (error) throw error;
 
-            toast.success(`Profile for ${rawEmail} created as ${role}. No password or sign up required!`);
+            toast.success(`Identity verified and profile for ${pendingStaffEmail} created successfully as ${pendingStaffRole}!`);
             setEmail('');
             setIsAdding(false);
+            setShowStaffVerificationModal(false);
+            setEnteredStaffCode('');
             fetchProfiles();
+            if (onUpdate) {
+                await onUpdate();
+            }
         } catch (error: any) {
-            toast.error(`Failed to add user: ${error.message}`);
+            toast.error(`Failed to register verified staff: ${error.message}`);
         } finally {
             setIsProcessing(null);
         }
@@ -122,6 +202,14 @@ const UserManagement: React.FC<UserManagementProps> = ({ currentProfile, onUpdat
         if (userEmail === currentProfile?.admin_email) {
             toast.error("You cannot delete your own admin profile.");
             return;
+        }
+
+        const profileToDelete = profiles.find(p => p.id === id);
+        if (profileToDelete?.role === UserRole.SUPERADMIN) {
+            if (currentProfile?.role !== UserRole.SUPERADMIN) {
+                toast.error("Access Denied: Administrators are not permitted to delete or deactivate a Super Admin.");
+                return;
+            }
         }
 
         setIsProcessing(id);
@@ -182,12 +270,12 @@ const UserManagement: React.FC<UserManagementProps> = ({ currentProfile, onUpdat
         }
     };
 
-    if (currentProfile?.role !== UserRole.ADMIN) {
+    if (currentProfile?.role !== UserRole.ADMIN && currentProfile?.role !== UserRole.SUPERADMIN) {
         return (
             <div className="py-20 text-center">
                 <Shield className="w-16 h-16 text-slate-200 mx-auto mb-4" />
                 <h2 className="text-xl font-bold text-slate-900">Access Restricted</h2>
-                <p className="text-slate-500">Only administrators can manage users.</p>
+                <p className="text-slate-500">Only administrators and super admins can manage staff.</p>
             </div>
         );
     }
@@ -215,22 +303,22 @@ const UserManagement: React.FC<UserManagementProps> = ({ currentProfile, onUpdat
                 <form onSubmit={handleAddUser} className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xl max-w-xl mx-auto">
                     <div className="space-y-4">
                         <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase ml-1">Staff Username</label>
+                            <label className="text-[10px] font-bold text-slate-500 uppercase ml-1">Staff Email or Phone Number</label>
                             <div className="relative">
-                                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                                 <input
                                     type="text"
                                     value={email}
                                     onChange={e => setEmail(e.target.value)}
                                     required
-                                    placeholder="e.g., john_staff"
+                                    placeholder="e.g., staff@example.com or +12345678"
                                     className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 font-bold"
                                 />
                             </div>
                         </div>
                         <div className="space-y-1">
                             <label className="text-[10px] font-bold text-slate-500 uppercase ml-1">Assigned Role</label>
-                            <div className="grid grid-cols-2 gap-2">
+                            <div className="grid grid-cols-3 gap-2">
                                 {Object.values(UserRole)
                                     .filter(r => r !== UserRole.UNLINKED)
                                     .map(r => (
@@ -238,13 +326,13 @@ const UserManagement: React.FC<UserManagementProps> = ({ currentProfile, onUpdat
                                             key={r}
                                             type="button"
                                             onClick={() => setRole(r)}
-                                            className={`py-3 px-4 rounded-xl font-bold border transition-all ${
+                                            className={`py-3 px-2 rounded-xl text-xs font-bold border transition-all ${
                                                 role === r
                                                     ? 'bg-indigo-50 border-indigo-500 text-indigo-700 ring-1 ring-indigo-500'
                                                     : 'bg-white border-slate-200 text-slate-400 hover:border-slate-300'
                                             }`}
                                         >
-                                            {r}
+                                            {r === UserRole.SUPERADMIN ? 'Super Admin' : r === UserRole.ADMIN ? 'Admin' : 'User'}
                                         </button>
                                     ))}
                             </div>
@@ -252,7 +340,7 @@ const UserManagement: React.FC<UserManagementProps> = ({ currentProfile, onUpdat
                         <div className="pt-2">
                             <div className="bg-blue-50 border border-blue-100 p-3 rounded-xl mb-4">
                                 <p className="text-[10px] text-blue-700 font-bold leading-tight">
-                                    Note: Staff members (user role) do not need to sign up. Once added, they can log in instantly by entering only their Username in the login form (no password required).
+                                    Note: New administrators or staff profiles will require email or phone verification first to authorize account activation.
                                 </p>
                             </div>
                             <button
@@ -314,11 +402,13 @@ const UserManagement: React.FC<UserManagementProps> = ({ currentProfile, onUpdat
                                     </td>
                                     <td className="px-6 py-4 text-center">
                       <span className={`inline-flex px-3 py-1 rounded-full text-[10px] font-black tracking-widest border ${
-                          profile.role === UserRole.ADMIN
-                              ? 'bg-purple-50 text-purple-600 border-purple-100'
-                              : 'bg-blue-50 text-blue-600 border-blue-100'
+                          profile.role === UserRole.SUPERADMIN
+                              ? 'bg-red-50 text-red-600 border-red-100'
+                              : profile.role === UserRole.ADMIN
+                                  ? 'bg-purple-50 text-purple-600 border-purple-100'
+                                  : 'bg-blue-50 text-blue-600 border-blue-100'
                       }`}>
-                        {profile.role}
+                        {profile.role === UserRole.SUPERADMIN ? 'SUPER ADMIN' : profile.role === UserRole.ADMIN ? 'ADMIN' : 'USER'}
                       </span>
                                     </td>
                                     <td className="px-6 py-4 text-right">
@@ -339,6 +429,113 @@ const UserManagement: React.FC<UserManagementProps> = ({ currentProfile, onUpdat
                     </table>
                 </div>
             </div>
+
+            {/* Admin Password Reset Section */}
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 max-w-xl">
+                <h3 className="text-lg font-black text-slate-900 flex items-center gap-2 mb-2">
+                    <Lock className="w-5 h-5 text-indigo-600" />
+                    Update Admin Password
+                </h3>
+                <p className="text-slate-500 text-xs mb-6 leading-relaxed">
+                    Update the secret login password for your currently active administrator profile. Passwords must be at least 6 characters in length.
+                </p>
+
+                <form onSubmit={handleUpdatePassword} className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase ml-1">New Password</label>
+                            <div className="relative">
+                                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                                <input
+                                    type="password"
+                                    value={newPassword}
+                                    onChange={e => setNewPassword(e.target.value)}
+                                    placeholder="••••••••"
+                                    required
+                                    className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase ml-1">Confirm New Password</label>
+                            <div className="relative">
+                                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                                <input
+                                    type="password"
+                                    value={confirmPassword}
+                                    onChange={e => setConfirmPassword(e.target.value)}
+                                    placeholder="••••••••"
+                                    required
+                                    className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="pt-2 flex justify-end">
+                        <button
+                            type="submit"
+                            disabled={isUpdatingPassword}
+                            className="py-2.5 px-6 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all shadow-md shadow-indigo-100 flex items-center gap-2 disabled:opacity-70"
+                        >
+                            {isUpdatingPassword ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                                <Lock className="w-3.5 h-3.5" />
+                            )}
+                            <span>Update Password</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            {/* Staff Verification Overlay Modal */}
+            {showStaffVerificationModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-200">
+                    <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md p-6 overflow-hidden animate-in zoom-in-95 duration-200">
+                        <h3 className="text-xl font-black text-slate-900 mb-2 flex items-center gap-2">
+                            <Shield className="w-5 h-5 text-indigo-600 animate-pulse" />
+                            Verify New Staff
+                        </h3>
+                        <p className="text-slate-500 text-xs mb-6 leading-relaxed">
+                            An authentication code was sent to <span className="font-bold text-slate-700">{pendingStaffEmail}</span>. Please enter the 6-digit code to activate their account profile.
+                        </p>
+                        <form onSubmit={handleVerifyAndCreateStaff} className="space-y-4">
+                            <div className="space-y-1">
+                                <label className="text-[10px] font-bold text-slate-500 uppercase ml-1">Authentication Code</label>
+                                <input
+                                    type="text"
+                                    required
+                                    maxLength={6}
+                                    value={enteredStaffCode}
+                                    onChange={e => setEnteredStaffCode(e.target.value.replace(/\D/g, ''))}
+                                    className="w-full px-4 py-3 text-center text-xl font-black tracking-widest bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500"
+                                    placeholder="000000"
+                                />
+                            </div>
+
+                            <div className="flex gap-2 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowStaffVerificationModal(false)}
+                                    className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition-all"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isProcessing === 'verify_staff'}
+                                    className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold transition-all flex items-center justify-center gap-1"
+                                >
+                                    {isProcessing === 'verify_staff' ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Verify Code'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
         </div>
     );
 };

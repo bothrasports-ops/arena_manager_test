@@ -427,7 +427,11 @@ const App: React.FC = () => {
         endDate: m.end_date,
         hoursPerDay: m.hours_per_day,
         status: m.status as any,
-        sport: m.sport as any
+        sport: m.sport as any,
+        lastRenewedAt: m.last_renewed_at,
+        renewalCount: m.renewal_count,
+        previousEndDate: m.previous_end_date,
+        amountPaid: m.amount_paid != null ? Number(m.amount_paid) : undefined
       }));
 
       // Fetch Coaching Students
@@ -448,7 +452,11 @@ const App: React.FC = () => {
         endDate: s.end_date,
         schedule: s.schedule as any,
         status: s.status as any,
-        sport: s.sport as any
+        sport: s.sport as any,
+        lastRenewedAt: s.last_renewed_at,
+        renewalCount: s.renewal_count,
+        previousEndDate: s.previous_end_date,
+        amountPaid: s.amount_paid != null ? Number(s.amount_paid) : undefined
       }));
 
       // Fetch Bookings with their related drinks
@@ -1239,6 +1247,8 @@ DROP POLICY IF EXISTS "Allow courts management based on venue" ON courts;
                             students={appState.students}
                             membershipPlans={appState.membershipPlans}
                             expenses={appState.expenses}
+                            venueId={appState.profile?.venue_id || appState.user?.id}
+                            onUpdate={refreshData}
                         />
                     )}
                     {activeTab === 'expenses' && isAdmin && (

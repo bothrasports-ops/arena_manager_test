@@ -35,6 +35,7 @@ import { Booking, DrinkInventoryItem, Platform, Sport, PosSale, Member, Student,
 import { exportToCSV, exportToExcel, exportToPDF } from '../lib/exportUtil';
 import { getAvailableMonths, formatMonthLabel, calculateMonthStats } from '../lib/comparisonUtil';
 import { toast } from 'sonner';
+import MetricDrilldownModal, { MetricKey } from './MetricDrilldownModal';
 
 interface FinancesProps {
     bookings: Booking[];
@@ -53,6 +54,7 @@ type TimeRange = 'all' | 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly'
 const Finances: React.FC<FinancesProps> = ({ bookings, inventory, posSales, members, students, membershipPlans, expenses = [] }) => {
     const [timeRange, setTimeRange] = useState<TimeRange>('monthly');
     const [compareMode, setCompareMode] = useState<boolean>(false);
+    const [drilldownMetric, setDrilldownMetric] = useState<MetricKey | null>(null);
 
     const [customStartDate, setCustomStartDate] = useState<string>(() => {
         const now = new Date();
@@ -409,6 +411,21 @@ const Finances: React.FC<FinancesProps> = ({ bookings, inventory, posSales, memb
 
     return (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            {/* Metric Drill-down Modal */}
+            {drilldownMetric && (
+                <MetricDrilldownModal
+                    metricKey={drilldownMetric}
+                    bookings={bookings}
+                    inventory={inventory}
+                    posSales={posSales}
+                    members={members}
+                    students={students}
+                    membershipPlans={membershipPlans}
+                    expenses={expenses}
+                    onClose={() => setDrilldownMetric(null)}
+                />
+            )}
+
             {/* Filters & Comparison Selector */}
             <div className="flex flex-col xl:flex-row items-center gap-4">
                 {/* MoM Comparison Selector */}
@@ -750,7 +767,10 @@ const Finances: React.FC<FinancesProps> = ({ bookings, inventory, posSales, memb
 
                     {/* Summary Cards */}
                     <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
-                        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                        <div
+                            onClick={() => setDrilldownMetric('totalRevenue')}
+                            className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm cursor-pointer hover:border-slate-300 hover:shadow-md transition-all"
+                        >
                             <div className="flex items-center gap-4 mb-4">
                                 <div className="p-3 bg-indigo-50 rounded-xl">
                                     <IndianRupee className="w-6 h-6 text-indigo-600" />
@@ -766,7 +786,10 @@ const Finances: React.FC<FinancesProps> = ({ bookings, inventory, posSales, memb
                             </div>
                         </div>
 
-                        <div className="bg-white p-6 rounded-2xl border border-rose-100 shadow-sm">
+                        <div
+                            onClick={() => setDrilldownMetric('totalExpenses')}
+                            className="bg-white p-6 rounded-2xl border border-rose-100 shadow-sm cursor-pointer hover:border-rose-300 hover:shadow-md transition-all"
+                        >
                             <div className="flex items-center gap-4 mb-4">
                                 <div className="p-3 bg-rose-50 rounded-xl">
                                     <TrendingDown className="w-6 h-6 text-rose-600" />
@@ -779,7 +802,10 @@ const Finances: React.FC<FinancesProps> = ({ bookings, inventory, posSales, memb
                             <p className="text-[10px] font-black text-rose-500 uppercase">Operational outflow</p>
                         </div>
 
-                        <div className="bg-white p-6 rounded-2xl border border-emerald-100 shadow-sm">
+                        <div
+                            onClick={() => setDrilldownMetric('totalProfit')}
+                            className="bg-white p-6 rounded-2xl border border-emerald-100 shadow-sm cursor-pointer hover:border-emerald-300 hover:shadow-md transition-all"
+                        >
                             <div className="flex items-center gap-4 mb-4">
                                 <div className="p-3 bg-emerald-50 rounded-xl">
                                     <Coins className="w-6 h-6 text-emerald-600" />
@@ -792,7 +818,10 @@ const Finances: React.FC<FinancesProps> = ({ bookings, inventory, posSales, memb
                             <p className="text-[10px] font-black text-emerald-600 uppercase">Revenue - Outflows</p>
                         </div>
 
-                        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                        <div
+                            onClick={() => setDrilldownMetric('totalBookingRevenue')}
+                            className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm cursor-pointer hover:border-slate-300 hover:shadow-md transition-all"
+                        >
                             <div className="flex items-center gap-4 mb-4">
                                 <div className="p-3 bg-blue-50 rounded-xl">
                                     <Calendar className="w-6 h-6 text-blue-600" />
@@ -805,7 +834,10 @@ const Finances: React.FC<FinancesProps> = ({ bookings, inventory, posSales, memb
                             <p className="text-[10px] font-black text-indigo-600 uppercase">₹{revenueBreakdown.find(r => r.name === 'Court Bookings')?.value.toLocaleString()}</p>
                         </div>
 
-                        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                        <div
+                            onClick={() => setDrilldownMetric('totalMembershipRevenue')}
+                            className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm cursor-pointer hover:border-slate-300 hover:shadow-md transition-all"
+                        >
                             <div className="flex items-center gap-4 mb-4">
                                 <div className="p-3 bg-purple-50 rounded-xl">
                                     <Users className="w-6 h-6 text-purple-600" />
@@ -821,7 +853,10 @@ const Finances: React.FC<FinancesProps> = ({ bookings, inventory, posSales, memb
                             </div>
                         </div>
 
-                        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                        <div
+                            onClick={() => setDrilldownMetric('totalCoachingRevenue')}
+                            className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm cursor-pointer hover:border-slate-300 hover:shadow-md transition-all"
+                        >
                             <div className="flex items-center gap-4 mb-4">
                                 <div className="p-3 bg-amber-50 rounded-xl">
                                     <Zap className="w-6 h-6 text-amber-600" />

@@ -12,11 +12,13 @@ import {
     Filter,
     CreditCard,
     Trash2,
-    GraduationCap
+    GraduationCap,
+    RefreshCw
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Student, Sport, MembershipSchedule } from '../types';
 import { supabase } from '../lib/supabase';
+import RenewModal from './RenewModal';
 
 interface CoachingUIProps {
     students: Student[];
@@ -86,6 +88,7 @@ const CoachingUI: React.FC<CoachingUIProps> = ({ students, onUpdate, venueId, av
     };
 
     const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
+    const [renewingStudent, setRenewingStudent] = useState<Student | null>(null);
 
     const filteredStudents = useMemo(() => {
         const today = new Date();
@@ -134,6 +137,7 @@ const CoachingUI: React.FC<CoachingUIProps> = ({ students, onUpdate, venueId, av
                     start_date: startDate,
                     end_date: endDate,
                     coaching_fee: Number(fee),
+                    amount_paid: Number(fee),
                     schedule: scheduleObj,
                     status: 'active'
                 });
@@ -169,6 +173,17 @@ const CoachingUI: React.FC<CoachingUIProps> = ({ students, onUpdate, venueId, av
 
     return (
         <div className="space-y-6">
+            {/* Renew Modal */}
+            {renewingStudent && (
+                <RenewModal
+                    entityType="student"
+                    student={renewingStudent}
+                    venueId={venueId}
+                    onClose={() => setRenewingStudent(null)}
+                    onUpdate={onUpdate}
+                />
+            )}
+
             {/* Detail Modal */}
             {selectedStudent && (
                 <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -499,13 +514,24 @@ const CoachingUI: React.FC<CoachingUIProps> = ({ students, onUpdate, venueId, av
                                         </div>
                                     </div>
 
-                                    <div className="mt-6 pt-6 border-t border-slate-50">
+                                    <div className="mt-6 pt-6 border-t border-slate-50 flex gap-2">
                                         <button
                                             onClick={() => setSelectedStudent(student)}
-                                            className="w-full py-3 bg-slate-50 text-slate-400 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-50 hover:text-emerald-600 transition-all flex items-center justify-center gap-2"
+                                            className="flex-1 py-3 bg-slate-50 text-slate-400 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-50 hover:text-emerald-600 transition-all flex items-center justify-center gap-2"
                                         >
-                                            View Enrollment Details
+                                            Details
                                             <Clock className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                            onClick={() => setRenewingStudent(student)}
+                                            className={`flex-1 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2 ${
+                                                statusText === 'ACTIVE'
+                                                    ? 'bg-slate-50 text-slate-400 hover:bg-emerald-50 hover:text-emerald-600'
+                                                    : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-lg shadow-emerald-100'
+                                            }`}
+                                        >
+                                            Renew
+                                            <RefreshCw className="w-3.5 h-3.5" />
                                         </button>
                                     </div>
                                 </div>
@@ -514,6 +540,16 @@ const CoachingUI: React.FC<CoachingUIProps> = ({ students, onUpdate, venueId, av
                     })
                 )}
             </div>
+
+            {renewingStudent && (
+                <RenewModal
+                    entityType="student"
+                    student={renewingStudent}
+                    venueId={venueId}
+                    onClose={() => setRenewingStudent(null)}
+                    onUpdate={onUpdate}
+                />
+            )}
         </div>
     );
 };

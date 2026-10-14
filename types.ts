@@ -137,6 +137,7 @@ export interface UserProfile extends VenueProfile {
 }
 
 export enum UserRole {
+  SUPERADMIN = 'superadmin',
   ADMIN = 'admin',
   USER = 'user',
   UNLINKED = 'unlinked',
@@ -169,6 +170,11 @@ export interface Member {
   hoursPerDay: MembershipSchedule;
   status: 'active' | 'renewal_required' | 'expired';
   sport: Sport;
+  // Renewal tracking (Feature 1)
+  lastRenewedAt?: string;
+  renewalCount?: number;
+  previousEndDate?: string;
+  amountPaid?: number;
 }
 
 export interface Student {
@@ -182,6 +188,25 @@ export interface Student {
   schedule: MembershipSchedule;
   status: 'active' | 'expired';
   sport: Sport;
+  // Renewal tracking (Feature 1)
+  lastRenewedAt?: string;
+  renewalCount?: number;
+  previousEndDate?: string;
+  amountPaid?: number;
+}
+
+export type RenewalEntityType = 'member' | 'student';
+
+export interface Renewal {
+  id: string;
+  venueId: string;
+  entityType: RenewalEntityType;
+  entityId: string;
+  oldEndDate?: string;
+  newEndDate: string;
+  amount: number;
+  paymentMethod?: PaymentMethod;
+  renewedAt: string;
 }
 
 export interface Expense {

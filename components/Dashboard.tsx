@@ -19,7 +19,10 @@ import {
   Table as TableIcon,
   Scale,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  RefreshCw,
+  Bell,
+  MessageCircle
 } from 'lucide-react';
 import {
   BarChart as RechartsBarChart,
@@ -35,6 +38,8 @@ import { Booking, DrinkInventoryItem, Sport, PosSale, BookingType, Member, Stude
 import { exportToCSV, exportToExcel, exportToPDF } from '../lib/exportUtil';
 import { getAvailableMonths, formatMonthLabel, calculateMonthStats } from '../lib/comparisonUtil';
 import { toast } from 'sonner';
+import RenewModal from './RenewModal';
+import MetricDrilldownModal, { MetricKey } from './MetricDrilldownModal';
 
 interface DashboardProps {
   bookings: Booking[];
@@ -44,14 +49,39 @@ interface DashboardProps {
   students: Student[];
   membershipPlans: MembershipPlanDefinition[];
   expenses?: Expense[];
+  venueId?: string;
+  onUpdate?: () => void | Promise<void>;
 }
 
 type TimeRange = 'all' | 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly' | 'custom';
 
-const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, members, students, membershipPlans, expenses = [] }) => {
+const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, members, students, membershipPlans, expenses = [], venueId, onUpdate }) => {
   const [timeRange, setTimeRange] = useState<TimeRange>('monthly');
   const [sportFilter, setSportFilter] = useState<string>('All');
   const [compareMode, setCompareMode] = useState<boolean>(false);
+  const [renewingMember, setRenewingMember] = useState<Member | null>(null);
+  const [renewingStudent, setRenewingStudent] = useState<Student | null>(null);
+  const [drilldownMetric, setDrilldownMetric] = useState<MetricKey | null>(null);
+
+  // Members/students whose membership is due within 7 days or already expired.
+  const renewalsDue = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const diffDays = (endDate: string) => {
+      const end = new Date(endDate);
+      if (isNaN(end.getTime())) return Infinity;
+      return Math.ceil((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    };
+
+    const memberItems = members
+        .map(m => ({ type: 'member' as const, entity: m, name: m.customerName, phone: m.phoneNumber, sport: m.sport, endDate: m.endDate, days: diffDays(m.endDate) }))
+        .filter(x => x.days <= 7);
+    const studentItems = students
+        .map(s => ({ type: 'student' as const, entity: s, name: s.studentName, phone: s.phoneNumber, sport: s.sport, endDate: s.endDate, days: diffDays(s.endDate) }))
+        .filter(x => x.days <= 7);
+
+    return [...memberItems, ...studentItems].sort((a, b) => a.days - b.days);
+  }, [members, students]);
 
   const [customStartDate, setCustomStartDate] = useState<string>(() => {
     const now = new Date();
@@ -412,6 +442,43 @@ const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, me
 
   return (
       <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4">
+        {/* Renew Modals */}
+        {renewingMember && (
+            <RenewModal
+                entityType="member"
+                member={renewingMember}
+                plans={membershipPlans}
+                venueId={venueId}
+                onClose={() => setRenewingMember(null)}
+                onUpdate={() => onUpdate?.()}
+            />
+        )}
+        {renewingStudent && (
+            <RenewModal
+                entityType="student"
+                student={renewingStudent}
+                venueId={venueId}
+                onClose={() => setRenewingStudent(null)}
+                onUpdate={() => onUpdate?.()}
+            />
+        )}
+
+        {/* Metric Drill-down Modal */}
+        {drilldownMetric && (
+            <MetricDrilldownModal
+                metricKey={drilldownMetric}
+                bookings={bookings}
+                inventory={inventory}
+                posSales={posSales}
+                members={members}
+                students={students}
+                membershipPlans={membershipPlans}
+                expenses={expenses}
+                sportFilter={sportFilter}
+                onClose={() => setDrilldownMetric(null)}
+            />
+        )}
+
         {/* Filters & Comparison Selector */}
         <div className="flex flex-col xl:flex-row items-center gap-4">
           {/* MoM Comparison Selector */}
@@ -778,6 +845,7 @@ const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, me
                     subtitle={stats.rangeSubtitle}
                     icon={<TrendingUp className="w-6 h-6 text-emerald-600" />}
                     color="emerald"
+                    onClick={() => setDrilldownMetric('totalRevenue')}
                 />
                 <StatCard
                     title="Operating Expenses"
@@ -785,6 +853,7 @@ const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, me
                     subtitle="Outflow in selected range"
                     icon={<TrendingDown className="w-6 h-6 text-rose-600" />}
                     color="rose"
+                    onClick={() => setDrilldownMetric('totalExpenses')}
                 />
                 <StatCard
                     title="Estimated Profit"
@@ -792,6 +861,7 @@ const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, me
                     subtitle="Revenue - Cost & Expenses"
                     icon={<Coins className="w-6 h-6 text-blue-600" />}
                     color="indigo"
+                    onClick={() => setDrilldownMetric('totalProfit')}
                 />
                 <StatCard
                     title="Drinks Sold"
@@ -799,6 +869,7 @@ const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, me
                     subtitle={`Units ${(stats.rangeLabel || '').toLowerCase()}`}
                     icon={<ShoppingBag className="w-6 h-6 text-indigo-600" />}
                     color="indigo"
+                    onClick={() => setDrilldownMetric('totalDrinksSold')}
                 />
                 <StatCard
                     title="Total Bookings"
@@ -806,8 +877,77 @@ const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, me
                     subtitle="Completed sessions"
                     icon={<Calendar className="w-6 h-6 text-amber-600" />}
                     color="amber"
+                    onClick={() => setDrilldownMetric('bookingCount')}
                 />
               </div>
+
+              {/* Renewals Due Widget */}
+              {renewalsDue.length > 0 && (
+                  <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm">
+                    <div className="bg-orange-500 px-6 py-4 flex items-center justify-between">
+                      <h2 className="text-white font-bold text-lg flex items-center gap-2">
+                        <Bell className="w-5 h-5" />
+                        Renewals Due
+                      </h2>
+                      <span className="text-white/90 text-xs font-black uppercase tracking-widest bg-white/20 px-3 py-1 rounded-full">
+                        {renewalsDue.length} pending
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-50">
+                      {renewalsDue.map(item => {
+                        const expired = item.days < 0;
+                        const badge = expired
+                            ? 'text-rose-500 bg-rose-50 border-rose-100'
+                            : 'text-orange-500 bg-orange-50 border-orange-100';
+                        const badgeText = expired
+                            ? `Expired ${Math.abs(item.days)}d ago`
+                            : item.days === 0 ? 'Expires today' : `${item.days}d left`;
+                        const waText = encodeURIComponent(
+                            `Hi ${item.name}, your ${item.type === 'member' ? 'membership' : 'coaching'} at our venue ${expired ? 'has expired' : 'is expiring soon'} (end date ${item.endDate}). Please renew to continue. Thank you!`
+                        );
+                        const waPhone = (item.phone || '').replace(/\D/g, '');
+                        return (
+                            <div key={`${item.type}-${item.entity.id}`} className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/50 transition-colors">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 ${item.type === 'member' ? 'bg-indigo-50 border-indigo-100 text-indigo-500' : 'bg-emerald-50 border-emerald-100 text-emerald-500'}`}>
+                                  {item.type === 'member' ? <CreditCard className="w-5 h-5" /> : <GraduationCap className="w-5 h-5" />}
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="font-black text-slate-900 truncate">{item.name}</p>
+                                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                                    {item.sport} &bull; {item.type === 'member' ? 'Membership' : 'Coaching'}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className={`px-2.5 py-1 rounded-lg border text-[10px] font-black tracking-widest ${badge}`}>
+                                  {badgeText}
+                                </span>
+                                {waPhone && (
+                                    <a
+                                        href={`https://wa.me/${waPhone}?text=${waText}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="Send WhatsApp reminder"
+                                        className="p-2 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 hover:bg-emerald-100 transition-colors"
+                                    >
+                                      <MessageCircle className="w-4 h-4" />
+                                    </a>
+                                )}
+                                <button
+                                    onClick={() => item.type === 'member' ? setRenewingMember(item.entity as Member) : setRenewingStudent(item.entity as Student)}
+                                    className="px-4 py-2 rounded-xl bg-orange-500 text-white text-[10px] font-black uppercase tracking-widest hover:bg-orange-600 transition-colors flex items-center gap-1.5"
+                                >
+                                  <RefreshCw className="w-3.5 h-3.5" />
+                                  Renew
+                                </button>
+                              </div>
+                            </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+              )}
 
               {/* Payment Method Breakdown */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -826,7 +966,10 @@ const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, me
 
               {/* Revenue Breakdown */}
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <div className="p-6 bg-slate-50 rounded-3xl border border-slate-200">
+                <div
+                    onClick={() => setDrilldownMetric('totalBookingRevenue')}
+                    className="p-6 bg-slate-50 rounded-3xl border border-slate-200 cursor-pointer hover:border-slate-300 hover:shadow-md transition-all"
+                >
                   <h3 className="text-slate-900 font-bold mb-2 flex items-center gap-2">
                     <Calendar className="w-4 h-4 text-slate-500" />
                     Court Revenue
@@ -836,7 +979,10 @@ const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, me
                     <p className="text-[10px] text-slate-400 font-bold uppercase">Bookings: {stats.bookingCount}</p>
                   </div>
                 </div>
-                <div className="p-6 bg-indigo-50 rounded-3xl border border-indigo-100">
+                <div
+                    onClick={() => setDrilldownMetric('totalMembershipRevenue')}
+                    className="p-6 bg-indigo-50 rounded-3xl border border-indigo-100 cursor-pointer hover:border-indigo-300 hover:shadow-md transition-all"
+                >
                   <h3 className="text-indigo-900 font-bold mb-2 flex items-center gap-2">
                     <CreditCard className="w-4 h-4 text-indigo-500" />
                     Membership
@@ -847,7 +993,10 @@ const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, me
                     <p className="text-[10px] text-rose-400 font-bold uppercase">Exp: {stats.expiredMembers}</p>
                   </div>
                 </div>
-                <div className="p-6 bg-amber-50 rounded-3xl border border-amber-100">
+                <div
+                    onClick={() => setDrilldownMetric('totalCoachingRevenue')}
+                    className="p-6 bg-amber-50 rounded-3xl border border-amber-100 cursor-pointer hover:border-amber-300 hover:shadow-md transition-all"
+                >
                   <h3 className="text-amber-900 font-bold mb-2 flex items-center gap-2">
                     <GraduationCap className="w-4 h-4 text-amber-500" />
                     Coaching
@@ -858,7 +1007,10 @@ const Dashboard: React.FC<DashboardProps> = ({ bookings, inventory, posSales, me
                     <p className="text-[10px] text-rose-400 font-bold uppercase">Exp: {stats.expiredStudents}</p>
                   </div>
                 </div>
-                <div className="p-6 bg-emerald-50 rounded-3xl border border-emerald-100">
+                <div
+                    onClick={() => setDrilldownMetric('totalDrinkRevenue')}
+                    className="p-6 bg-emerald-50 rounded-3xl border border-emerald-100 cursor-pointer hover:border-emerald-300 hover:shadow-md transition-all"
+                >
                   <h3 className="text-emerald-900 font-bold mb-2 flex items-center gap-2">
                     <ShoppingBag className="w-4 h-4 text-emerald-500" />
                     Drink Sales
@@ -934,9 +1086,10 @@ interface StatCardProps {
   subtitle: string;
   icon: React.ReactNode;
   color: 'emerald' | 'indigo' | 'amber' | 'rose';
+  onClick?: () => void;
 }
 
-const StatCard: React.FC<StatCardProps> = ({ title, value, subtitle, icon, color }) => {
+const StatCard: React.FC<StatCardProps> = ({ title, value, subtitle, icon, color, onClick }) => {
   const colorClasses = {
     emerald: 'bg-emerald-50 border-emerald-100 text-emerald-600',
     indigo: 'bg-indigo-50 border-indigo-100 text-indigo-600',
@@ -945,11 +1098,17 @@ const StatCard: React.FC<StatCardProps> = ({ title, value, subtitle, icon, color
   };
 
   return (
-      <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
+      <div
+          onClick={onClick}
+          className={`bg-white p-6 rounded-3xl border border-slate-200 shadow-sm ${onClick ? 'cursor-pointer hover:border-slate-300 hover:shadow-md transition-all group' : ''}`}
+      >
         <div className="flex items-center justify-between mb-4">
           <div className={`p-3 rounded-2xl border ${colorClasses[color]}`}>
             {icon}
           </div>
+          {onClick && (
+              <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-slate-500 transition-colors" />
+          )}
         </div>
         <div>
           <p className="text-sm font-bold text-slate-500 uppercase tracking-wider">{title}</p>

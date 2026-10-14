@@ -112,37 +112,44 @@ const PlatformManager: React.FC<PlatformManagerProps> = ({ platforms, venueId, o
 
                     <div className="space-y-3">
                         <h3 className="text-xs font-bold text-slate-500 uppercase tracking-widest px-1">Active Platforms</h3>
-                        {platforms.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center py-12 bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200">
-                                <AlertCircle className="w-10 h-10 text-slate-300 mb-2" />
-                                <p className="text-slate-500 font-medium">No custom platforms found</p>
-                                <p className="text-slate-400 text-xs mt-1">Add your first platform above</p>
-                            </div>
-                        ) : (
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                                {platforms.map((platform) => (
-                                    <div
-                                        key={platform.id}
-                                        className="flex items-center justify-between p-4 bg-white border border-slate-200 rounded-2xl hover:border-indigo-200 hover:shadow-sm transition-all group"
-                                    >
-                                        <div className="flex items-center gap-3">
-                                            <div className="w-8 h-8 bg-indigo-50 rounded-lg flex items-center justify-center">
-                                                <CheckCircle2 className="w-4 h-4 text-indigo-600" />
-                                            </div>
-                                            <span className="font-bold text-slate-900">{platform.name}</span>
-                                        </div>
-                                        <button
-                                            onClick={() => handleRemovePlatform(platform.id)}
-                                            disabled={isDeleting === platform.id}
-                                            className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all md:opacity-0 md:group-hover:opacity-100 disabled:opacity-50"
-                                            title="Remove Platform"
-                                        >
-                                            {isDeleting === platform.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                                        </button>
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                            {/* Default System Platform */}
+                            <div
+                                className="flex items-center justify-between p-4 bg-slate-50/80 border border-slate-200/60 rounded-2xl"
+                            >
+                                <div className="flex items-center gap-3">
+                                    <div className="w-8 h-8 bg-indigo-50 rounded-lg flex items-center justify-center">
+                                        <Globe className="w-4 h-4 text-indigo-600" />
                                     </div>
-                                ))}
+                                    <div className="flex items-center gap-2">
+                                        <span className="font-bold text-slate-700">Offline</span>
+                                        <span className="px-1.5 py-0.5 bg-indigo-100 text-indigo-700 text-[8px] font-black rounded uppercase tracking-wider">Default</span>
+                                    </div>
+                                </div>
                             </div>
-                        )}
+
+                            {platforms.map((platform) => (
+                                <div
+                                    key={platform.id}
+                                    className="flex items-center justify-between p-4 bg-white border border-slate-200 rounded-2xl hover:border-indigo-200 hover:shadow-sm transition-all group"
+                                >
+                                    <div className="flex items-center gap-3">
+                                        <div className="w-8 h-8 bg-indigo-50 rounded-lg flex items-center justify-center">
+                                            <CheckCircle2 className="w-4 h-4 text-indigo-600" />
+                                        </div>
+                                        <span className="font-bold text-slate-900">{platform.name}</span>
+                                    </div>
+                                    <button
+                                        onClick={() => handleRemovePlatform(platform.id)}
+                                        disabled={isDeleting === platform.id}
+                                        className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all md:opacity-0 md:group-hover:opacity-100 disabled:opacity-50"
+                                        title="Remove Platform"
+                                    >
+                                        {isDeleting === platform.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
                     </div>
                 </div>
             </div>
