@@ -249,41 +249,39 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
         if (!password) {
           throw new Error("Password is required for new venue signup.");
         }
+        // The confirmation link is emailed, so a username-only (@venueiq.local) address can't be verified
+        if (!safeAdminName.includes('@')) {
+          throw new Error("Please sign up with a real email address so we can send you a confirmation link.");
+        }
 
-        // Trigger real Supabase signUp to dispatch confirmation email if enabled
-        try {
-          const { data: signUpRes, error: signUpErr } = await supabase.auth.signUp({
-            email: loginEmail,
-            password,
-            options: {
-              emailRedirectTo: `${window.location.origin}${window.location.pathname}`,
-              data: {
-                venue_name: venueName,
-                available_sports: selectedSports,
-                admin_name: safeAdminName || loginEmail.split('@')[0],
-                admin_email: loginEmail,
-                role: 'superAdmin'
-              }
-            }
-          });
-
-          if (signUpErr) {
-            if (signUpErr.message.toLowerCase().includes('already registered')) {
-              throw signUpErr;
-            }
-            console.warn("Supabase initial signup dispatch warning:", signUpErr.message);
-            toast.warning(`Email notification note: ${signUpErr.message}`);
-            if (signUpRes?.session) {
-              toast.success("Account created successfully! Welcome to VenueIQ.");
-              onAuthSuccess();
-              return;
+        const { data: signUpRes, error: signUpErr } = await supabase.auth.signUp({
+          email: loginEmail,
+          password,
+          options: {
+            emailRedirectTo: `${window.location.origin}${window.location.pathname}`,
+            data: {
+              venue_name: venueName,
+              available_sports: selectedSports,
+              admin_name: safeAdminName || loginEmail.split('@')[0],
+              admin_email: loginEmail,
+              role: 'superAdmin'
             }
           }
-        } catch (err: any) {
-          if (err.message?.toLowerCase().includes('already registered')) {
-            throw err;
-          }
-          console.warn("Supabase signup network attempt:", err);
+        });
+
+        if (signUpErr) throw signUpErr;
+
+        // Supabase hides existing accounts by returning a user with no identities instead of an error
+        if (signUpRes?.user && signUpRes.user.identities?.length === 0) {
+          throw new Error("An account with this email already exists. Please sign in instead.");
+        }
+
+        // A session here means "Confirm email" is disabled in Supabase Auth settings
+        if (signUpRes?.session) {
+          console.warn("Supabase returned a session on sign-up: email confirmation is disabled for this project.");
+          toast.success("Account created successfully! Welcome to VenueIQ.");
+          onAuthSuccess();
+          return;
         }
 
         setTempSignUpData({
@@ -463,6 +461,7 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
                 email: loginEmail,
                 password,
                 options: {
+                  emailRedirectTo: `${window.location.origin}${window.location.pathname}`,
                   data: {
                     admin_name: safeAdminName || loginEmail.split('@')[0],
                     venue_name: venueName || 'My Arena',
@@ -479,6 +478,26 @@ const LoginForm: React.FC<LoginFormProps> = ({ onAuthSuccess }) => {
             if (signUpError) {
               // Registration failed (maybe already registered with wrong password)
               throw signInError;
+            }
+
+            // No identities = the email already has an account, so the original failure was a wrong password
+            if (signUpData?.user && signUpData.user.identities?.length === 0) {
+              throw signInError;
+            }
+
+            // First-time admin with email confirmation on: no session until they click the emailed link
+            if (signUpData?.user && !signUpData.session) {
+              setTempSignUpData({
+                loginEmail,
+                password,
+                venueName: venueName || 'My Arena',
+                selectedSports: [],
+                safeAdminName: safeAdminName || loginEmail.split('@')[0]
+              });
+              setResendCooldown(60);
+              setVerificationStep('email_confirmation_sent');
+              toast.success(`Confirmation link sent to ${loginEmail}! Please verify your email to finish setting up your account.`);
+              return;
             }
 
             if (signUpData?.user) {
